@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guestlist</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: #f5f5f5; color: #111; line-height: 1.4;
+  }
+  main { max-width: 560px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.5rem; margin: 8px 0 16px; }
+  h2 { font-size: 1.1rem; margin: 24px 0 8px; }
+  button, input, textarea, select { font: inherit; }
+  button {
+    border: 1px solid #ccc; background: #fff; border-radius: 8px;
+    padding: 8px 14px; cursor: pointer;
+  }
+  button.primary { background: #111; color: #fff; border-color: #111; }
+  button.wa { background: #25d366; color: #fff; border-color: #25d366; }
+  button.link { border: none; background: none; padding: 4px; color: #666; }
+  input, textarea, select {
+    width: 100%; padding: 8px 10px; border: 1px solid #ccc; border-radius: 8px; background: #fff;
+  }
+  textarea { min-height: 120px; resize: vertical; }
+  label { display: block; font-size: .85rem; color: #555; margin: 10px 0 4px; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .events .card { cursor: pointer; }
+  .meta { color: #666; font-size: .9rem; }
+  .empty { color: #888; text-align: center; padding: 24px 0; }
+  ol.guests { list-style: none; padding: 0; margin: 0; }
+  ol.guests li {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 0; border-bottom: 1px solid #eee;
+  }
+  .num { width: 2em; text-align: right; color: #999; flex: none; }
+  .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .guests select { width: auto; padding: 4px 6px; font-size: .85rem; }
+  .s-none .name, .s-pending .name { color: #999; }
+  .s-confirmed .name { color: #000; }
+  .s-no .name { color: #999; text-decoration: line-through; }
+  .total { font-weight: 600; padding-top: 12px; text-align: right; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+
+  <!-- Event list -->
+  <section id="home">
+    <h1>Guestlist</h1>
+    <button class="primary" id="newEventBtn">+ Create event</button>
+    <div class="events" id="eventList" style="margin-top:16px"></div>
+  </section>
+
+  <!-- Event form (create / edit) -->
+  <section id="form" class="hidden">
+    <h1 id="formTitle">Create event</h1>
+    <div class="card">
+      <label for="fName">Event name</label>
+      <input id="fName" required>
+      <label for="fDate">Date</label>
+      <input id="fDate" type="date">
+      <label for="fTime">Time</label>
+      <input id="fTime" type="time">
+      <label for="fLocation">Location</label>
+      <input id="fLocation">
+      <div class="row" style="margin-top:16px">
+        <button class="primary" id="saveEventBtn">Save</button>
+        <button id="cancelFormBtn">Cancel</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Event detail -->
+  <section id="detail" class="hidden">
+    <button class="link" id="backBtn">&larr; All events</button>
+    <h1 id="dName"></h1>
+    <div class="card">
+      <div class="meta" id="dMeta"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="wa" id="shareBtn">Share on WhatsApp</button>
+        <button id="editBtn">Edit</button>
+        <button id="deleteBtn">Delete</button>
+      </div>
+    </div>
+
+    <h2>Guests</h2>
+    <div class="card">
+      <ol class="guests" id="guestList"></ol>
+      <div class="total" id="total"></div>
+    </div>
+
+    <h2>Add guests</h2>
+    <div class="card">
+      <textarea id="pasteBox" placeholder="Paste names, one per line"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="primary" id="addGuestsBtn">Add to list</button>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+  const KEY = 'guestlist.events.v1';
+  const STATES = [
+    ['none', 'Not invited yet'],
+    ['pending', 'Pending'],
+    ['confirmed', 'Confirmed'],
+    ['no', 'Not coming'],
+  ];
+
+  const $ = id => document.getElementById(id);
+  let events = load();
+  let currentId = null;   // event being viewed
+  let editingId = null;   // event being edited (null = new)
+
+  function load() {
+    try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
+  }
+  function save() { localStorage.setItem(KEY, JSON.stringify(events)); }
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+  function current() { return events.find(e => e.id === currentId); }
+
+  function fmtDate(d) {
+    if (!d) return '';
+    const [y, m, day] = d.split('-').map(Number);
+    return new Date(y, m - 1, day).toLocaleDateString(undefined,
+      { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  }
+  function metaText(e) {
+    return [fmtDate(e.date), e.time, e.location].filter(Boolean).join(' · ');
+  }
+  function countOf(e) { return e.guests.filter(g => g.status !== 'no').length; }
+
+  function show(section) {
+    ['home', 'form', 'detail'].forEach(s => $(s).classList.toggle('hidden', s !== section));
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- Home ---------- */
+  function renderHome() {
+    const list = $('eventList');
+    list.innerHTML = '';
+    if (!events.length) {
+      list.innerHTML = '<div class="empty">No events yet.</div>';
+    }
+    [...events].sort((a, b) => (a.date || '').localeCompare(b.date || '')).forEach(e => {
+      const card = document.createElement('div');
+      card.className = 'card';
+      const title = document.createElement('strong');
+      title.textContent = e.name;
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = [metaText(e), countOf(e) + ' guests'].filter(Boolean).join(' · ');
+      card.append(title, meta);
+      card.onclick = () => openEvent(e.id);
+      list.append(card);
+    });
+    show('home');
+  }
+
+  /* ---------- Form ---------- */
+  function openForm(e) {
+    editingId = e ? e.id : null;
+    $('formTitle').textContent = e ? 'Edit event' : 'Create event';
+    $('fName').value = e?.name || '';
+    $('fDate').value = e?.date || '';
+    $('fTime').value = e?.time || '';
+    $('fLocation').value = e?.location || '';
+    show('form');
+    $('fName').focus();
+  }
+
+  $('saveEventBtn').onclick = () => {
+    const name = $('fName').value.trim();
+    if (!name) { $('fName').focus(); return; }
+    const data = {
+      name,
+      date: $('fDate').value,
+      time: $('fTime').value,
+      location: $('fLocation').value.trim(),
+    };
+    if (editingId) {
+      Object.assign(events.find(e => e.id === editingId), data);
+    } else {
+      editingId = uid();
+      events.push({ id: editingId, ...data, guests: [] });
+    }
+    save();
+    openEvent(editingId);
+  };
+  $('cancelFormBtn').onclick = () => editingId ? openEvent(editingId) : renderHome();
+
+  /* ---------- Detail ---------- */
+  function openEvent(id) {
+    currentId = id;
+    const e = current();
+    $('dName').textContent = e.name;
+    $('dMeta').textContent = metaText(e) || 'No date / location set';
+    renderGuests();
+    show('detail');
+  }
+
+  function renderGuests() {
+    const e = current();
+    const ol = $('guestList');
+    ol.innerHTML = '';
+    let n = 0;
+    if (!e.guests.length) {
+      ol.innerHTML = '<li class="empty" style="justify-content:center;border:none">No guests yet.</li>';
+    }
+    e.guests.forEach((g, i) => {
+      const li = document.createElement('li');
+      li.className = 's-' + g.status;
+
+      const num = document.createElement('span');
+      num.className = 'num';
+      num.textContent = g.status === 'no' ? '' : (++n) + '.';
+
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = g.name;
+
+      const sel = document.createElement('select');
+      STATES.forEach(([v, label]) => sel.add(new Option(label, v, false, v === g.status)));
+      sel.onchange = () => { g.status = sel.value; save(); renderGuests(); };
+
+      const del = document.createElement('button');
+      del.className = 'link';
+      del.textContent = '✕';
+      del.title = 'Remove';
+      del.onclick = () => {
+        if (!confirm('Remove ' + g.name + '?')) return;
+        e.guests.splice(i, 1); save(); renderGuests();
+      };
+
+      li.append(num, name, sel, del);
+      ol.append(li);
+    });
+    $('total').textContent = 'Total: ' + n;
+  }
+
+  $('addGuestsBtn').onclick = () => {
+    const names = $('pasteBox').value
+      .split('\n')
+      .map(s => s.replace(/^\s*(\d+[.)-]?|[-*•])\s*/, '').trim()) // strip "1." / "-" prefixes
+      .filter(Boolean);
+    if (!names.length) return;
+    current().guests.push(...names.map(name => ({ name, status: 'none' })));
+    save();
+    $('pasteBox').value = '';
+    renderGuests();
+  };
+
+  $('shareBtn').onclick = () => {
+    const e = current();
+    let date = '';
+    if (e.date) {
+      const [y, m, d] = e.date.split('-').map(Number);
+      date = new Date(y, m - 1, d).toLocaleDateString('ro-RO', { weekday: 'long', day: 'numeric', month: 'long' });
+    }
+    let text = 'Te astept ' + [date, e.time].filter(Boolean).join(', ');
+    if (e.location) text += ', la ' + e.location;
+    text += ', pentru petrecere.';
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+  };
+
+  $('editBtn').onclick = () => openForm(current());
+  $('deleteBtn').onclick = () => {
+    if (!confirm('Delete "' + current().name + '" and its guest list?')) return;
+    events = events.filter(e => e.id !== currentId);
+    save();
+    renderHome();
+  };
+  $('backBtn').onclick = renderHome;
+  $('newEventBtn').onclick = () => openForm(null);
+
+  renderHome();
+</script>
+</body>
+</html>
